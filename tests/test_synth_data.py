@@ -11,7 +11,7 @@ def test_generated_patients_are_inside_the_model_bounds(tmp_path):
     priorDic = {'cost': stats.beta(1.5, 4), 'u': stats.lognorm(s=0.5, scale=1.0), 'n0': stats.beta(2, 3), 'rFrac': stats.beta(1, 30),
                 'rS': stats.lognorm(s=0.3, scale=0.027), 'dD': stats.lognorm(s=0.05, scale=1.5), 'sigma': stats.lognorm(s=.2, scale=.2)}
     np.random.seed(1)
-    _, true_params = generate_u_patients(priorDic, n_patients=15, out_dir=tmp_path / 'synth')
+    _, true_params = generate_u_patients(priorDic, n_patients=15, out_dir=tmp_path / 'synth', measure_by_obs=True)
     assert (true_params.u >= 1).all()
     assert (true_params.u * true_params.n0 < 1).all()
 
@@ -29,7 +29,7 @@ def test_resistant_non_progressors_match_u_below_threshold(tmp_path):
     p_low_u = ((d['u'] <= 1.2) & in_bounds).sum() / in_bounds.sum()
 
     np.random.seed(1)
-    synth_df, _ = generate_u_patients(priorDic, n_patients=1000, out_dir=tmp_path / 'synth', check_progression=False, progression='no_effect')
+    synth_df, _ = generate_u_patients(priorDic, n_patients=1000, out_dir=tmp_path / 'synth', check_progression=False, progression='no_effect', measure_by_obs=False)
     last = synth_df.sort_values('Time').groupby('PatientId').tail(1)
     n_resistant = int((~last['Progressed'].astype(bool) & (last['R'] / (last['S'] + last['R']) > 0.9)).sum())
     assert stats.binomtest(n_resistant, 1000, p_low_u).pvalue > 0.01, f'{n_resistant} resistant non-progressors, expected {1000 * p_low_u:.1f}'

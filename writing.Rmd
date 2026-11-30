@@ -4,9 +4,57 @@ output: html_document
 bibliography: references.bib
 ---
 
-### 
+### Model development.
 
-## DATA:
+@pasettoIntermittentHormoneTherapy2022a 13 compare different models of prostate cancer dynamics. Model comparison is done by finding the probability assigned to a given posterior producing the data. Each model is then compared against each other model on every patient, where performance is considered the relative probability (i.e., odds) of one model producing the data compared to its competitor model. *How this relates to forecasting and cv?* they find no clear winner among the models, and speculate whether PSA measurements are enough to disentangle the different models. Important for the present project, they find a fit for a three-population competition model based on Lotka-Volterra dynamics, with antigen-dependent, antigen-producing, and antigen-independent cells. It's not found to have high evidence on the Bruchowsky data. this work, however, doesn't predict PSA dynamics. **Models have not been quantitatively tested out of sample.**
+
+Two different Lotka-Volterra models are used to model PSA dynamics. One model assumes that the drug affects sensitive populations' proliferation rate directly @stroblTurnoverModulatesNeed2021b while another model assumes that the effect is on the carrying capacity of the sensitive population @zhangEvolutionbasedMathematicalModels2022.
+
+#### How PSA relate to noise
+
+Beyond a set of works, little quantitative model comparison has been done on the same family of Lurie-Volterra systems. Quantitative model comparison on the noise dynamics has, however, been done. They find that adjusted r2 squared changes from roughly 0 to 0.6 using this approach outperforms the zhang model substanially by making two additinally, partial-pooling of participants and assume the noise of PSA measurements is around total tumor burden with a slope on PSA and intercept multiplied by a N(0,1) @phanAdaptiveHighLevelTight2026. *Can you tell whether this hierarchichal fit that helps?* *shouldnt adjusted r2 be much more difficult for hier since it counts the number of parameters.*
+
+Other modeling work has assumed PSA dynamics using differential equations, modeling absolute amount PSA by a secretion and degradation rate (cite BN) or as time-correlated Gaussian noise @browningAdaptiveTherapyParametric2026.These have however not been quantitiavely investigated.
+
+## Adaptive therapy as a mdp
+
+Recently @xieRobustReinforcementLearning2026 develop a RL procedure based on earlier estimates from the literature. Agents only pick treatments on off for every 28 month inyterval and only see psa. They find that RL strategies outperfrom AT50 on simulted patients, especially as the noise in biomarker readings increase. Additionally, the strategy is robust to switching about paitent transition dynamics. An adversayry can at every month switch the patient parameters. They find that kernel switches performs better than no switches with noise.
+
+## Stastistical workflow
+
+@gelmanStatisticalWorkflow2026
+
+argue that statistical and machine learning findings are "Presentations of statistics and machine learning typically focus on the scenario in which a single model or procedure is fitted to a single dataset". "not highly informative about particular parameters—it is important to regularize inferences, that is, to constrain them in some way to ensure their stability."
+
+"in practice, though, our models are at best approximations and at worst the product of unthinking habit or convention, so it is important to check their fit to data and also to check that inferences and predictions make sense."
+
+"When multiple models are fit, the problem is often framed as choosing or averaging among them, but here we want to emphasize the idea that models exist in relation to each other."
+
+"There are lots of ways that computation can fail including programming errors, non‐identified models and difficult geometry that make it challenging for variational or simulation algorithms to traverse the target distribution and so it is important to check that our computations are doing what they are supposed to be doing. This is not just a problem of an algorithm working in general converging to the target distribution in a reasonable time and with computational stability but also working for the particular model and data at hand."
+
+"Being able to recover true parameter values under ideal conditions is a minimum requirement of any inferential computation, and simulation is a general way to check this."
+
+### MCMC
+
+@gelmanStatisticalWorkflow2026 chap 11
+
+We use MCMC to sample the posterior dist. This allows us to emperically integrate over it to compute expectations and propogate uncertainty into distributions that depend on sampled parameters. NUTS-HMC is used to sample the posterior.
+
+"However, when the posterior distribution has widely separated modes or is otherwise difficult to traverse, poorly-situated initial values can cause problems, as illustrated in Chapter 30. As discussed with that example, one way to obtain good starting points for HMC is to first run a variational algorithm to get near the typical set"
+
+"MCMC methods are most efficient when the target is close to a unit scale independent normal distribution"
+
+Any initial value should be fine as long as chains dont get stuck.
+
+*how would you know if you needed more or less warmup.*
+
+Basically two issues, run mcmc long enough that posterior is well explored by having seen it all and mapped it finely. Whether you have enough samples depends on the quantity you are trying to infer. a mean is typically accurately computed with few samples, but taills less so.
+
+## Prior-predictive checks
+
+Its difficult to disentagle in prior pred simulation whrthrt porgression is from the 1.2 threshold not being properly calibrated or the priors being off.
+
+## Data
 
 Zhang: Patients were monitored 4-6 weeks. Pt on abiraterone until PSA \< 50% of t1, and then holiday until til PSA returned ≥100% of t1. Either surgical or chemical to maintain castration levels of testosterone. Were taken of trial for radio graphic progression or ECOG deterioration while on treatment [@zhang2022].
 
@@ -15,14 +63,6 @@ Zhang: Patients were monitored 4-6 weeks. Pt on abiraterone until PSA \< 50% of 
 Many parameters were fixed.
 
 That noise would be Gaussian when the data is normalized.
-
-```{r}
-t <- seq(1, 100, with 0.1)
-
-sigma = 1
-
-rnorm(t, sigma)
-```
 
 ### Model fitting implementation
 
@@ -52,11 +92,17 @@ ODE implementation and data wrangling The Lotka-Volterra model is fitted as ODE 
 
 Since the model doesn't inform how much PSA is produced by a certain number of cells, the model can only estimate how the relative distance from carrying capacity by observing growth rates. To remove the scale how much PSA to how tumor from the system, we divide by the first measurement. N0, sets the level but should always more or less equal the first obs.
 
+## ode systems in stan
+
+Due to mcmc numerically solving ODE multiple times for each leapfrog step to get log posterior density and gradients, ode solving can dominate runtime. Loosening error tolerances, effectively tuning step sizes of ode integrators would lead to faster sampling of the posterior but potentially ess accurate posterior estimates. However, increasing tolerance can also make slower fitting due to the likelihood surfaces becoming too ragged. They propose psis scheme calculate a posterior faster using a less strigent step size. @ImportanceSamplingApproach
+
 ### Using pathfinder for init
 
-Using pathfinder inits was to avoid situations where one chain would fit much slower than the rest.'
+Using pathfinder inits was to avoid situations where one chain would fit much slower than the rest.
 
-### How to truncate a prior in stan
+### reducing demands of autodiff
+
+Following the advice of [@grinsztajnBayesianWorkflowDisease2021] the amount of varying parameters were reduced to speed up computation for example K was moved out parameter decleration. Specifically ODE systems are especially sensitive to this as the gradients cant be found analytically. Instead sensitivies for each varying parameter passed to the ODE requires solving ode systems for N compartments by K varying parameters.
 
 ### Hierarchical models
 
@@ -64,7 +110,7 @@ Hierarchical models estimate both at individual level parameters and population 
 
 This seems like obvious improvement in patient level fits, it not obvious where parameter estimates should correlate.
 
-### posterior geometry 
+### posterior geometry
 
 Posterior geometry is problematic even problematic synthetic data even with tight priors. Turnover and dD form a banana making step sizing difficult since optimal step-sizing in one direction is sub optimal in opposite direction. With standard step size adaptation on synthetic data NUTS HMC divergences frequently.
 
@@ -74,13 +120,15 @@ Lowering adaptation of the step sizes reduces the amount of divergences, but it 
 
 The problem is that the posterior geometry is degenerate. Banana shapes show that the posterior density or realized likelihood is not uniformly spread around a single point. The more degenerate the geometry, the less accurate frequentist procedures such as MLE uncertainty approximations will be, and the more computation sampling methods will require, potentially an intractable amount. This is because information from one spot doesn't translate well to others. Effectively it is mismatch between available information and inferential goals, we can reparametrize or add information through data or priors. We can either lower the inferential goals or @IdentityCrisis Samplers struggle because they use the current spot to propose new samples, and MLE approximations try to generalise the cost landscape using distributional assumptions.
 
-## 
+With funnel typical solutions is to reparameterize the model @gelmanStatisticalWorkflow2026
+
+![](images/clipboard-2807755668.png)
+
+chains get stuck at very low rs with normal prior.
 
 ## Forward simulation details:
 
-The progression in the real word is the change of one random variable to the next, while the simulation uses the underlying tumor volume to test when progression happens. Realistically, the simulation should also consider consider progression difference in PSA values rather than underlying tumor burden.
-
-#### Unsolved:
+The progression in the real word is the change of one random variable to the next, while the simulation uses the underlying tumor volume to test when progression happens. Realistically, the simulation should also consider consider progression difference in PSA values rather than underlying tumor burden. Unsolved:
 
 How to deal with patients that did progress vs didn't progress on trial. Probably not a problem in
 

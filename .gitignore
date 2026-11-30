@@ -50,6 +50,7 @@ sbc_results/
 param_recov*/
 zhang_u/
 bruchovsky_u/
+/patients.csv
 nuts_80/
 synth_data_*_prog/
 experiments/
@@ -58,4 +59,5 @@ experiments/
 .agents/
 skills-lock.json
 CLAUDE*.md
+/EXPERIMENTS.md
 .mcp.json

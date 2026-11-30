@@ -35,7 +35,7 @@ def rstar_init(priorDic, rng):
 
 
 def turnover_init(priorDic, rng):
-    """u_init's draw with turnover = (1 - cost)(1 - u * n0) in place of u, for model_switchable_u_turnover.stan"""
+    """u_init's draw with turnover = (1 - cost)(1 - u * n0) in place of u, for model_switchable_u_turnover_lognormal.stan and _normal.stan"""
     i = u_init(priorDic, rng)
     return {**{k: v for k, v in i.items() if k != 'u'}, 'turnover': (1 - i['cost']) * (1 - i['u'] * i['n0'])}
 

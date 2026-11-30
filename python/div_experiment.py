@@ -11,7 +11,7 @@ from utils.synth_data import generate_u_patients
 from utils.fit_diagnostics import diagnose_fits
 
 N = 100
-FIT = ['logstate', 'turnover']  
+FIT = ['logstate', 'turnover_lognormal']  
 REGENERATE = False  
 REFIT = False  
 ADAPT_DELTA = 0.95  
@@ -23,7 +23,7 @@ if __name__ == '__main__':
     print(f'div_experiment: N={N}, REGENERATE={REGENERATE}, models={FIT}, REFIT={REFIT}, ADAPT_DELTA={ADAPT_DELTA}, DIAGNOSE={DIAGNOSE}, PAIRS={PAIRS}, output in {OUT}')
     if REGENERATE or not (OUT / 'true_params.csv').exists():
         np.random.seed(1)
-        generate_u_patients(priorDic, n_patients=N, out_dir=OUT, check_progression=False, progression='no_effect')
+        generate_u_patients(priorDic, n_patients=N, out_dir=OUT, check_progression=False, progression='no_effect', measure_by_obs=True)
     else:
         n_old = len(pd.read_csv(OUT / 'true_params.csv'))
         if n_old != N:
