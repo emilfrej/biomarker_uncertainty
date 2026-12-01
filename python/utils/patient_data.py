@@ -10,6 +10,21 @@ from myUtils import LoadPatientData, GetPatientIDs
 COLUMNS = ['Time', 'DrugConcentration', 'Observation', 'Cycle', 'PatientId']
 
 
+def count_cycles(drug):
+    """Cycle of each visit, from the treatment at each visit (1 on, 0 off). A new cycle starts each time the treatment goes
+    back to what it was at the first visit. Gives Bruchovsky's own cycle labels on every row"""
+    drug = list(drug)
+    cycles = []
+    cycle = 1
+    previous = drug[0]
+    for entry in drug:
+        if entry == drug[0] and previous != drug[0]:  
+            cycle += 1
+        previous = entry
+        cycles.append(cycle)
+    return cycles
+
+
 def load_bruchovsky(data_dir=ROOT / 'dataTanaka' / 'Bruchovsky_et_al'):
     """All Bruchovsky patients. LoadPatientData sorts each record by date, starts Time at 0 and divides PSA by the first PSA.
     A day listed twice keeps the last non-missing value of each column (patients 71 and 95)"""
@@ -21,12 +36,12 @@ def load_bruchovsky(data_dir=ROOT / 'dataTanaka' / 'Bruchovsky_et_al'):
 
 
 def load_zhang(data_dir=ROOT / 'data'):
-    """PSA is divided by the first PSA. Cycle counts treatment segments"""
+    """PSA is divided by the first PSA. Cycle goes up each time the treatment is back to what it was at the first visit (count_cycles)"""
     parts = []
     for f in sorted(Path(data_dir).glob('patient*.csv')):
         d = pd.read_csv(f).sort_values('Days')
         parts.append(pd.DataFrame({'Time': d['Days'], 'DrugConcentration': d['Abi'].astype(int), 'Observation': d['PSA'] / d['PSA'].iloc[0],
-                                   'Cycle': (d['Abi'] != d['Abi'].shift()).cumsum(), 'PatientId': int(f.stem.removeprefix('patient'))}))
+                                   'Cycle': count_cycles(d['Abi']), 'PatientId': int(f.stem.removeprefix('patient'))}))
     return pd.concat(parts, ignore_index=True).assign(Dataset='zhang')
 
 
