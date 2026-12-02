@@ -4,19 +4,20 @@ from tqdm import tqdm
 
 from fit_routine import ROOT, MODELS, priorDic, fit_all
 
-FIT = ['turnover_lognormal', 'turnover_normal']  
+FIT = ['turnover_normal']  
 REFIT = False
 ADAPT_DELTA = 0.8
 N_WORKERS = 2  #patients fitted at once
 ITER_WARMUP = 1000
 ITER_SAMPLING = 1000
 QUIET = True  #silence cmdstan fit
-OUT = ROOT / 'experiments' / 'first_cycle_vs_full_cycle_all'
+OUT = ROOT / 'experiments' / 'full_cycle_more_sig'
 
 if __name__ == '__main__':
     print(f'noise_experiment: models={FIT}, REFIT={REFIT}, ADAPT_DELTA={ADAPT_DELTA}, output in {OUT}')
     patient_data = pd.read_csv(ROOT / 'patients.csv')
-    dfs = {'all_data': patient_data, 'first_cycle': patient_data[patient_data['Cycle'] == 1]}
+    dfs = {'all_data': patient_data}
+    #dfs = {'all_data': patient_data, 'first_cycle': patient_data[patient_data['Cycle'] == 1], 'soc': patient_data[patient_data['Dataset'] == 'soc']}
     for name, df in dfs.items():
         print(f'Fitting data: ', name)
         for model in FIT:

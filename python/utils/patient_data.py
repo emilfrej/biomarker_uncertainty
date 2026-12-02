@@ -45,8 +45,19 @@ def load_zhang(data_dir=ROOT / 'data'):
     return pd.concat(parts, ignore_index=True).assign(Dataset='zhang')
 
 
+def load_soc(data_dir=ROOT / 'data_soc'):
+    """Standard-of-care controls. PSA is divided by the first PSA (relPSA_Indi in the file is relative to the PSA at treatment start,
+    so it is not used). Ids get 2000 added so they don't clash with Bruchovsky (1-109) or Zhang (1001-1020)"""
+    d = pd.read_csv(Path(data_dir) / 'controls.csv', encoding='utf-8-sig', usecols=['Days', 'PSA', 'Abi', 'Id']) 
+    parts = []
+    for patient_id, p in d.groupby('Id'):
+        parts.append(pd.DataFrame({'Time': p['Days'], 'DrugConcentration': p['Abi'].astype(int), 'Observation': p['PSA'] / p['PSA'].iloc[0],
+                                   'Cycle': count_cycles(p['Abi']), 'PatientId': 2000 + int(patient_id)}))
+    return pd.concat(parts, ignore_index=True).assign(Dataset='soc')
+
+
 def load_all():
-    df = pd.concat([load_bruchovsky(), load_zhang()], ignore_index=True)
+    df = pd.concat([load_bruchovsky(), load_zhang(), load_soc()], ignore_index=True)
     return df
 
 if __name__ == '__main__':

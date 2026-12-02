@@ -41,13 +41,8 @@ def add_cycle_col(Df, treatment_col):
     return Df
 
 
-def generate_u_patients(priorDic, n_patients, out_dir, measure_by_obs, t_end=5000, check_progression=True, progression='baseline'):
-    """Synthetic patients for model_switchable_u.stan: draw from priorDic (u in place of turnover), simulate AT and keep
-    draws that progress on CT and on AT. Writes synth_patients.csv and true_params.csv to out_dir, which is deleted first.
-    t_end: ensure progression occurs in this period. Draws and the simulator's observation noise use the global numpy RNG,
-    so seed it with np.random.seed before calling. measure_by_obs: end each record when the readings show progression instead of the
-    true size (ignorable for the fits, see BUGS D26). progression: simulate_at's progression rule, 'baseline' (size above 1.2 x start)
-    or 'no_effect' (also growing on treatment)"""
+def generate_u_patients(priorDic, n_patients, out_dir, measure_by_obs, noise_model, t_end=5000, check_progression=True, progression='baseline'):
+    """"""
     shutil.rmtree(out_dir, ignore_errors=True) #delete if exists
     out_dir.mkdir(parents=True)
 
@@ -65,7 +60,7 @@ def generate_u_patients(priorDic, n_patients, out_dir, measure_by_obs, t_end=500
             #if not progress_on_ct(paramDic=paramDic):
             #    print("Analytically doesnt progress CT")
             #    continue
-            model = LotkaVolterraModel(method='RK45', dt=1)
+            model = LotkaVolterraModel(method='RK45', dt=1, noise_model=noise_model)
             model.set_params(**{k: v for k, v in paramDic.items() if k not in ("Cost", "Turnover", "n0")})
             model.simulate_at(at_threshold=0.5, interval_length=28, t_end=t_end, progression=progression, measure_by_obs=measure_by_obs)
             if not np.isnan(model.ttp) or not check_progression:

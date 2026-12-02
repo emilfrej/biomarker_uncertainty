@@ -15,7 +15,7 @@ from scipy import stats
 from utils.stan_data import to_stan_prior, make_stan_data, u_init, raw_init, rates_init, rstar_init, turnover_init
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLER_SEED = 4  
+SAMPLER_SEED = 1  
 MODELS = {'u': ('model_switchable_u.stan', u_init), 'raw_jac': ('model_switchable_raw_jac.stan', raw_init),
           'rates': ('model_switchable_rates.stan', rates_init), 'logstate': ('model_switchable_u_logstate.stan', u_init),
           'rstar': ('model_switchable_u_rstar.stan', rstar_init), 'turnover_lognormal': ('model_switchable_u_turnover_lognormal.stan', turnover_init),
@@ -28,7 +28,7 @@ priorDic = {
     "rFrac":    stats.beta(1, 30),
     "rS":       stats.lognorm(s=0.4, scale=0.027),
     "dD":       stats.lognorm(s=0.2, scale=1.5),
-    'sigma':    stats.lognorm(s=.2, scale=.2),
+    'sigma':    stats.lognorm(s=.7, scale=.3),
 }
 
 
