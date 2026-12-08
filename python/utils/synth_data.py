@@ -11,15 +11,9 @@ def draw_params(priorDic : dict):
     return {paramName: dist.rvs() for paramName, dist in priorDic.items()}
 
 
-def in_stan_bounds(priorDrawDic):
-    """True if a draw is inside model_switchable_u.stan's bounds: u truncated at 1 (T[1, ]), u * n0 < K and rS > 0 (truncates a normal rS prior at 0)"""
-    return priorDrawDic['u'] >= 1 and priorDrawDic['u'] * priorDrawDic['n0'] < priorDrawDic['K'] and priorDrawDic['rS'] > 0
-
-
-def complete_param_dict(cost, u, n0, rFrac, rS, dD, sigma, K=1):
+def complete_param_dict(cost, turnover, n0, rFrac, rS, dD, sigma, K=1):
     """Pass unpacked dict to generate param dict in
-    form required by model class. turnover is computed from u = (1 - turnover / (1 - cost)) / n0"""
-    turnover = (1 - cost) * (1 - u * n0)
+    form required by model class"""
     return {"Cost": cost, "Turnover": turnover,
                 "n0": n0, "R0": rFrac * n0, "S0": (n0 - rFrac*n0),
                 "rS": rS, "rR": rS * (1-cost),
@@ -41,22 +35,22 @@ def add_cycle_col(Df, treatment_col):
     return Df
 
 
-def generate_u_patients(priorDic, n_patients, out_dir, measure_by_obs, noise_model, t_end=5000, check_progression=True, progression='baseline'):
-    """"""
+def generate_u_patients(prior_draws, n_patients, out_dir, measure_by_obs, noise_model, t_end=5000, check_progression=True, progression='baseline'):
+    """prior_draws: the Stan model's prior draws (fit_routine.prior_draws), each used at most once, in an order from the
+    global numpy RNG"""
     shutil.rmtree(out_dir, ignore_errors=True) #delete if exists
     out_dir.mkdir(parents=True)
 
+    random_ordered_draws = iter(np.random.permutation(len(prior_draws)))
     patients, true_params = [], []
     for i in range(n_patients):
         #run loop until viable param combination is found
         while True:
-            priorDrawDic = draw_params(priorDic)
+            draw_row = prior_draws.iloc[next(random_ordered_draws)]  
+            priorDrawDic = draw_row[['cost', 'turnover', 'n0', 'rFrac', 'rS', 'dD', 'sigma']].to_dict()
             priorDrawDic['K'] = 1 #hard code carrying cap
-            #redraw outside model_switchable_u.stan's bounds
-            if not in_stan_bounds(priorDrawDic):
-                continue # u
             paramDic = complete_param_dict(**priorDrawDic)
-            priorDrawDic['turnover'] = paramDic['Turnover']  #saved in true_params.csv
+            priorDrawDic['u'] = draw_row['u']  #saved in true_params.csv
             #if not progress_on_ct(paramDic=paramDic):
             #    print("Analytically doesnt progress CT")
             #    continue

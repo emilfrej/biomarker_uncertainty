@@ -1,4 +1,4 @@
-"""Helpers for fitting model_switchable.stan from genertate_synth_AT_trial_data.ipynb"""
+"""Helpers for fitting model_switchable_u_turnover_lognormal.stan and _normal.stan"""
 import numpy as np
 import pandas as pd
 
@@ -20,45 +20,17 @@ def prior_init(priorDic, rng):
     return {k: d.rvs(random_state=rng) for k, d in priorDic.items()}
 
 
-def u_init(priorDic, rng):
-    """prior_init for model_switchable_u.stan, redrawn until u is within its bounds: above 1 and below 1 / n0"""
+def turnover_init(priorDic, rng):
+    """prior_init without u for model_switchable_u_turnover_lognormal.stan and _normal.stan, redrawn until turnover is within
+    its bounds: 0 < turnover < (1 - cost)(1 - n0), i.e. 1 < u < 1 / n0"""
     while True:
-        init = prior_init(priorDic, rng)
-        if 1 < init['u'] < 1 / init['n0']:
+        init = prior_init({k: d for k, d in priorDic.items() if k != 'u'}, rng)
+        if init['turnover'] < (1 - init['cost']) * (1 - init['n0']):
             return init
 
 
-def rstar_init(priorDic, rng):
-    """u_init's draw with rstar = u * n0 in place of u, for model_switchable_u_rstar.stan"""
-    i = u_init(priorDic, rng)
-    return {**{k: v for k, v in i.items() if k != 'u'}, 'rstar': i['u'] * i['n0']}
-
-
-def turnover_init(priorDic, rng):
-    """u_init's draw with turnover = (1 - cost)(1 - u * n0) in place of u, for model_switchable_u_turnover_lognormal.stan and _normal.stan"""
-    i = u_init(priorDic, rng)
-    return {**{k: v for k, v in i.items() if k != 'u'}, 'turnover': (1 - i['cost']) * (1 - i['u'] * i['n0'])}
-
-
-def raw_init(priorDic, rng):
-    """u_init's draw converted to model_switchable_raw_jac.stan's raw ODE parameters (rS, rR, d, S0, R0, dD, sigma)"""
-    i = u_init(priorDic, rng)
-    cost, u, n0, rFrac, rS = (i[k] for k in ['cost', 'u', 'n0', 'rFrac', 'rS'])
-    return {'rS': rS, 'rR': (1 - cost) * rS, 'd': (1 - cost) * (1 - u * n0) * rS, 'S0': (1 - rFrac) * n0, 'R0': rFrac * n0,
-            'dD': i['dD'], 'sigma': i['sigma']}
-
-
-def rates_init(priorDic, rng):
-    """u_init's draw converted to model_switchable_rates.stan's parameters: the net growth rates g_off, g_on, g_R, a = rS * n0, n0, rFrac, sigma"""
-    i = u_init(priorDic, rng)
-    cost, u, n0, rFrac, rS, dD = (i[k] for k in ['cost', 'u', 'n0', 'rFrac', 'rS', 'dD'])
-    turnover = (1 - cost) * (1 - u * n0)
-    return {'n0': n0, 'rFrac': rFrac, 'g_off': rS * (1 - turnover), 'g_on': rS * (1 - dD - turnover), 'g_R': rS * (1 - cost - turnover),
-            'a': rS * n0, 'sigma': i['sigma']}
-
-
-def make_stan_data(patients_df, patient_id, priors):
-    """Stan data for model_switchable_u.stan (also used by the raw_jac and rates models, which ignore the entries they do not declare),
+def make_stan_data(patients_df, patient_id, interpolate_daily, priors):
+    """Stan data for model_switchable_u_turnover_lognormal.stan and _normal.stan,
     from one patient's rows (columns PatientId, Time, DrugConcentration, Observation).
     K is fixed at 1"""
     visits = patients_df[patients_df['PatientId'] == patient_id]
@@ -90,10 +62,35 @@ def make_stan_data(patients_df, patient_id, priors):
         'n_obs':                  len(obs),
         'obs_idx':                [output_times.index(t) + 1 for t in obs['Time']],
         'PSA_norm':               obs['Observation'].tolist(),
+        'obs_treatment':          visits.loc[obs.index, 'dose_shifted'].fillna(0).astype(int).tolist(), #treatment since the previous visit
         'K_fixed_val':            1,
         **priors,
         #1 samples the prior only
         'prior_only':             0,
         'run_diagnostics':        1,
+        #1 solves the ODE at every day in generated quantities. Bloats file sizes by 10x
+        'interpolate_daily':      interpolate_daily,
     }
 
+
+
+def make_stan_data_multi(patients_df, patient_ids, interpolate_daily, priors):
+    """Stan data for model_switchable_u_turnover_normal_hier.stan (no pooling): make_stan_data for each patient,
+    concatenated patient after patient. Patient p (1.. in the order of patient_ids) has segments seg_start[p]..seg_end[p]
+    and readings obs_start[p]..obs_end[p]"""
+    per_patient = [make_stan_data(patients_df, patient_id, interpolate_daily, priors) for patient_id in patient_ids]
+    stan_data = per_patient[0] | {k: [] for k in ['output_times', 'segment_from_idx', 'segment_to_idx', 'starting_segment_times',
+                                                  'end_segment_times', 'treatment_indicator', 'obs_idx', 'PSA_norm',
+                                                  'obs_treatment', 'seg_start', 'seg_end', 'obs_start', 'obs_end']}
+    for sd in per_patient:
+        offset = len(stan_data['output_times'])  #idx into output_times shift by the earlier patients' outputs
+        stan_data['seg_start'].append(len(stan_data['treatment_indicator']) + 1)
+        stan_data['obs_start'].append(len(stan_data['PSA_norm']) + 1)
+        for k in ['segment_from_idx', 'segment_to_idx', 'obs_idx']:
+            stan_data[k] += [i + offset for i in sd[k]]
+        for k in ['output_times', 'starting_segment_times', 'end_segment_times', 'treatment_indicator', 'PSA_norm', 'obs_treatment']:
+            stan_data[k] += sd[k]
+        stan_data['seg_end'].append(len(stan_data['treatment_indicator']))
+        stan_data['obs_end'].append(len(stan_data['PSA_norm']))
+    return stan_data | {'n_patients': len(patient_ids), 'n_out': len(stan_data['output_times']),
+                        'n_segments': len(stan_data['treatment_indicator']), 'n_obs': len(stan_data['PSA_norm'])}

@@ -37,6 +37,7 @@ stan/segmented_free_k_free_rs_model*
 Mathematical-Biomarkers/
 Mathematical_Biomarkers/
 data/
+data_soc/
 .vscode/
 
 julia_port/
@@ -61,3 +62,20 @@ skills-lock.json
 CLAUDE*.md
 /EXPERIMENTS.md
 .mcp.json
+images/posterior_predictive/
+images/forward_simulation/
+
+# data, fits and large outputs anywhere in the repo (already tracked files stay tracked)
+*.csv
+*.nc
+*.npz
+*.npy
+*.pkl
+*.parquet
+*.h5
+*.xlsx
+*.json
+*.png
+*.pdf
+*.pptx
+~$*

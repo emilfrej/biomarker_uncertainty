@@ -1,22 +1,24 @@
-//model_switchable.stan with a prior on u in place of the prior on turnover. u = (1 - turnover / (1 - cost)) / n0 is the size the tumour
-//levels off at on continuous therapy relative to its starting size, so u > 1.2 means progression. Assumes K = 1. Nothing else differs.
-//The prior on u is truncated below at 1 (the tumour levels off above its starting size on continuous therapy).
-//Observation noise is multiplicative (lognormal), unlike model_switchable.stan.
 functions {
   vector dpop_dt(real t, vector state, array[] real theta, data real K, int D){
     
     // setup params for the ode
-    real S  = state[1];
-    real R  = state[2];
+    //clamp to avoid overflow which results in Nans being propogated
+    real S  = exp(fmin(state[1], 10));  //state is log(S), log(R)
+    real R  = exp(fmin(state[2], 10));
     real rS = theta[1];
     real d  = theta[2];  //dS = dR (both turnover * rS), passed once so the ODE solve carries one set of sensitivities for it
     real dD = theta[3];
     real rR = theta[4];
     
     vector[2] dy_dt;
-    dy_dt[1] = rS * S * (1 - (S + R) / K) * (1 - dD * D) - d * S;
-    dy_dt[2] = rR * R * (1 - (S + R) / K) - d * R;
+    dy_dt[1] = rS * (1 - (S + R) / K) * (1 - dD * D) - d; 
+    dy_dt[2] = rR * (1 - (S + R) / K) - d;
     return dy_dt;
+  }
+
+  //expected normalised PSA: cells relative to the start, lowered by treatment_psa_reduction while on treatment
+  real psa_mean(vector log_state, real n0, real treatment_psa_reduction, int treatment) {
+    return sum(exp(log_state)) / n0 * (1 - treatment_psa_reduction * treatment);
   }
 }
 
@@ -35,12 +37,14 @@ data {
   int<lower=0> n_obs; 
   array[n_obs] real PSA_norm; 
   array[n_obs] int<lower=1, upper=n_out> obs_idx; //which ode state each PSA reading is compared with
+  array[n_obs] int<lower=0, upper=1> obs_treatment; //treatment since the previous visit, at each reading
 
   //params for priors
-  vector[2] cost_prior; // beta shape parameters
-  vector[2] u_prior; // lognormal location and scale
-  vector[2] n0_prior; // beta shape parameters
-  vector[2] rFrac_prior; // beta shape parameters
+  vector[2] cost_prior; 
+  vector[2] u_prior; 
+  vector[2] turnover_prior; 
+  vector[2] n0_prior; 
+  vector[2] rFrac_prior; 
   vector[2] sigma_prior; 
   vector[2] rS_prior;
   vector[2] dD_prior; 
@@ -50,26 +54,42 @@ data {
   //prior only flag
   int<lower=0, upper=1> prior_only;
   
-  
   //1 for log like and joint prior evalutation
   int<lower=0, upper=1> run_diagnostics;
 
+  //1 solves the ODE at every day in generated quantities. Bloats file sizes roughly 10x
+  int<lower=0, upper=1> interpolate_daily;
+
+}
+
+transformed data {
+  int n_days = end_segment_times[n_segments] + 1; //days start at 0
+  array[n_days] int daily_times;
+  for (k in 1:n_days) daily_times[k] = k - 1; //offset daily idx
+  array[n_segments] int daily_from_idx;
+  array[n_segments] int daily_to_idx;
+  for (i in 1:n_segments) {
+    daily_to_idx[i] = end_segment_times[i] + 1;
+    daily_from_idx[i] = i == 1 ? 1 : daily_to_idx[i - 1] + 1;
+  }
 }
 
 parameters {
+  real<lower=0, upper =1> treatment_psa_reduction;
+
   real<lower=0, upper=1> cost;
   real<lower=0, upper=1> rFrac;
   real<lower=0> rS;
   real<lower=0, upper=1> n0;
-  //u = (1 - turnover / (1 - cost)) / n0: the plateau on continuous therapy relative to the starting size. u > 1.2 means progression
-  real<lower=1, upper=1 / n0> u;
+  real<lower=0, upper=(1 - cost) * (1 - n0)> turnover;  //turnover > 0 is u < 1 / n0, turnover < (1 - cost)(1 - n0) is u > 1
   real<lower=0> dD;
 
   real<lower=0> sigma;
 }
 
 transformed parameters{
-  real turnover = (1 - cost) * (1 - u * n0);
+  //u = (1 - turnover / (1 - cost)) / n0: the plateau on continuous therapy relative to the starting size. u > 1.2 means progression
+  real u = (1 - turnover / (1 - cost)) / n0;
   //baseline level on the data scale. When not fitted it equals n0, so the model is compared with the data unscaled
 
 
@@ -103,7 +123,7 @@ transformed parameters{
     vector[2] state_at_start;
     if (i == 1) {
       t_start = -1e-6;                          
-      state_at_start = y0;
+      state_at_start = log(y0);
     } else {
       t_start = starting_segment_times[i];
       state_at_start = ode_states[first_out_time_idx - 1];    
@@ -121,43 +141,66 @@ transformed parameters{
   //some times ODE returns very small but neg values. force these to zero. Claude sugggested reparametrizing to working in log(cells) instead
   vector[n_obs] mu;
   for (i in 1:n_obs){
-    mu[i] = (fmax(likelihood_states[i][1] / n0, 0) + fmax(likelihood_states[i][2] / n0, 0));
+    mu[i] = psa_mean(likelihood_states[i], n0, treatment_psa_reduction, obs_treatment[i]);
   }
 }
 
 model {
   cost ~ beta(cost_prior[1], cost_prior[2]);
-  u ~ lognormal(u_prior[1], u_prior[2]) T[1, ];
+  turnover ~ beta(turnover_prior[1], turnover_prior[2]);
+  target += lognormal_lpdf(u | u_prior[1], u_prior[2]);
   n0 ~ beta(n0_prior[1], n0_prior[2]);
   rFrac ~ beta(rFrac_prior[1], rFrac_prior[2]);
   rS ~ lognormal(rS_prior[1], rS_prior[2]);
   dD ~ lognormal(dD_prior[1], dD_prior[2]);
+  treatment_psa_reduction ~ beta(4, 6);  //fraction of PSA lost on treatment
 
   sigma ~ lognormal(sigma_prior[1], sigma_prior[2]);
   
-  //likelihood if prior only is not passed. Multiplicative noise: log(PSA_norm) ~ normal(log(mu), sigma), so sigma is roughly
-  //a relative error and PSA_norm must be positive. Matches LotkaVolterraModel.emit_observation in at-modelling
-  if (!prior_only) PSA_norm ~ lognormal(log(mu), sigma);
+  //likelihood if prior only is not passed.
+  if (!prior_only) PSA_norm ~ normal(mu, sigma);
 
 }
 
 generated quantities{
   //posterior predictive PSA: a new measurement at each observation time
-  array[n_obs] real PSA_pred = lognormal_rng(log(mu), sigma);
+  array[n_obs] real PSA_pred = normal_rng(mu, sigma);
+
+  //interpolate S and R between obs
+  array[interpolate_daily ? n_days : 0] vector[2] daily_pops;  
+  array[interpolate_daily ? n_days : 0] real mu_daily;  
+  array[interpolate_daily ? n_days : 0] real PSA_interpolated;  
+  if (interpolate_daily) {
+    array[n_days] vector[2] log_states; 
+    for (i in 1:n_segments) {
+
+      real start_time = i == 1 ? -1e-6 : starting_segment_times[i]; // set start to tiny val before 0 so that ode solve runs, else actual day
+      vector[2] state_at_start = i == 1 ? log(y0) : ode_states[segment_from_idx[i] - 1]; //output times
+      log_states[daily_from_idx[i]:daily_to_idx[i]] = ode_rk45(dpop_dt, state_at_start, start_time, daily_times[daily_from_idx[i]:daily_to_idx[i]],
+                                                               theta, K_fixed_val, treatment_indicator[i]);
+      for (day in daily_from_idx[i]:daily_to_idx[i]) {
+        daily_pops[day] = exp(log_states[day]) / n0;
+        mu_daily[day] = psa_mean(log_states[day], n0, treatment_psa_reduction, day == 1 ? 0 : treatment_indicator[i]);  //day 0 is before any dose
+        PSA_interpolated[day] = normal_rng(mu_daily[day], sigma);
+      }
+    }
+  }
   real lprior;
   vector[n_obs] log_lik;
   //if flag is on, get log liklihood and prior estimate of making draw
   if (run_diagnostics == 1){
     lprior = lognormal_lpdf(sigma|sigma_prior[1], sigma_prior[2]);
     lprior += beta_lpdf(cost|cost_prior[1], cost_prior[2]);
-    lprior += lognormal_lpdf(u | u_prior[1], u_prior[2]) - lognormal_lccdf(1 | u_prior[1], u_prior[2]);  //truncated at 1
+    lprior += beta_lpdf(turnover | turnover_prior[1], turnover_prior[2]); 
+    lprior += lognormal_lpdf(u | u_prior[1], u_prior[2]);
     lprior += beta_lpdf(n0|n0_prior[1], n0_prior[2]);
     lprior += beta_lpdf(rFrac|rFrac_prior[1], rFrac_prior[2]);
     lprior += lognormal_lpdf(rS | rS_prior[1], rS_prior[2]);
     lprior += lognormal_lpdf(dD | dD_prior[1], dD_prior[2]);
+    lprior += beta_lpdf(treatment_psa_reduction | 2, 2);
     // for each observation compute the log likelihood of making that observation, used for model comp and sens analysis
     for (i in 1:n_obs){
-      log_lik[i] = lognormal_lpdf(PSA_norm[i] | log(mu[i]), sigma);
+      log_lik[i] = normal_lpdf(PSA_norm[i] | mu[i], sigma);
     }
   }
 }

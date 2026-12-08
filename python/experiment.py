@@ -23,7 +23,7 @@ import cmdstanpy
 import numpy as np
 from tqdm import tqdm
 
-from fit_routine import ROOT, MODELS, priorDic, fit_all
+from fit_routine import ROOT, MODELS, priorDic, fit_all, prior_draws
 from utils.synth_data import generate_u_patients
 
 EXPERIMENTS_DIR = ROOT / 'experiments'
@@ -69,10 +69,12 @@ def run_experiment(name, variants, noise_model, n_patients=60, seed=1, model='tu
     stan_model = cmdstanpy.CmdStanModel(stan_file=stan_path)
     for label, overrides in variants.items():
         prior = {**priorDic, **overrides}
+        draws = prior_draws(stan_model, prior, init=init, seed=seed)
         np.random.seed(seed)  #generate_u_patients draws from the global numpy RNG; same seed for every variant
-        synth, _ = generate_u_patients(prior, n_patients=n_patients, out_dir=out / label / 'data', check_progression=False,
+        synth, _ = generate_u_patients(draws, n_patients=n_patients, out_dir=out / label / 'data', check_progression=False,
                                        progression=progression, measure_by_obs=True, noise_model=noise_model)
         with tqdm(total=n_patients, desc=f'{name}/{label}', unit='patient') as bar:
             fit_all(synth, out / label / 'fits', stan_model, prior, False, False, seed=seed, adapt_delta=adapt_delta, init=init,
-                    n_workers=n_workers, iter_warmup=iter_warmup, iter_sampling=iter_sampling, quiet=quiet, on_fit_done=bar.update)
+                    n_workers=n_workers, iter_warmup=iter_warmup, iter_sampling=iter_sampling, quiet=quiet, on_fit_done=bar.update,
+                    interpolate_daily=False)
     return out

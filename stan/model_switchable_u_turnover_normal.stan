@@ -1,17 +1,17 @@
-
 functions {
   vector dpop_dt(real t, vector state, array[] real theta, data real K, int D){
     
     // setup params for the ode
-    real S  = exp(state[1]);  //state is log(S), log(R)
-    real R  = exp(state[2]);
+    //clamp to avoid overflow which results in Nans being propogated
+    real S  = exp(fmin(state[1], 10));  //state is log(S), log(R)
+    real R  = exp(fmin(state[2], 10));
     real rS = theta[1];
     real d  = theta[2];  //dS = dR (both turnover * rS), passed once so the ODE solve carries one set of sensitivities for it
     real dD = theta[3];
     real rR = theta[4];
     
     vector[2] dy_dt;
-    dy_dt[1] = rS * (1 - (S + R) / K) * (1 - dD * D) - d;  //d log(S) / dt = (dS / dt) / S
+    dy_dt[1] = rS * (1 - (S + R) / K) * (1 - dD * D) - d; 
     dy_dt[2] = rR * (1 - (S + R) / K) - d;
     return dy_dt;
   }
@@ -34,10 +34,11 @@ data {
   array[n_obs] int<lower=1, upper=n_out> obs_idx; //which ode state each PSA reading is compared with
 
   //params for priors
-  vector[2] cost_prior; // beta shape parameters
-  vector[2] u_prior; // lognormal location and scale
-  vector[2] n0_prior; // 
-  vector[2] rFrac_prior; // beta shape parameters
+  vector[2] cost_prior; 
+  vector[2] u_prior; 
+  vector[2] turnover_prior; 
+  vector[2] n0_prior; 
+  vector[2] rFrac_prior; 
   vector[2] sigma_prior; 
   vector[2] rS_prior;
   vector[2] dD_prior; 
@@ -47,10 +48,24 @@ data {
   //prior only flag
   int<lower=0, upper=1> prior_only;
   
-  
   //1 for log like and joint prior evalutation
   int<lower=0, upper=1> run_diagnostics;
 
+  //1 solves the ODE at every day in generated quantities. Bloats file sizes roughly 10x
+  int<lower=0, upper=1> interpolate_daily;
+
+}
+
+transformed data {
+  int n_days = end_segment_times[n_segments] + 1; //days start at 0
+  array[n_days] int daily_times;
+  for (k in 1:n_days) daily_times[k] = k - 1; //offset daily idx
+  array[n_segments] int daily_from_idx;
+  array[n_segments] int daily_to_idx;
+  for (i in 1:n_segments) {
+    daily_to_idx[i] = end_segment_times[i] + 1;
+    daily_from_idx[i] = i == 1 ? 1 : daily_to_idx[i - 1] + 1;
+  }
 }
 
 parameters {
@@ -124,9 +139,8 @@ transformed parameters{
 
 model {
   cost ~ beta(cost_prior[1], cost_prior[2]);
-  //u's prior plus the Jacobian of u(turnover) (cost, n0 fixed): |du / dturnover| = 1 / ((1 - cost) * n0). The truncation at 1 is
-  //turnover's upper bound, its normalising term lognormal_lccdf(1 | ...) is a constant and left out
-  target += lognormal_lpdf(u | u_prior[1], u_prior[2]) - log1m(cost) - log(n0);
+  turnover ~ beta(turnover_prior[1], turnover_prior[2]);
+  target += lognormal_lpdf(u | u_prior[1], u_prior[2]);
   n0 ~ beta(n0_prior[1], n0_prior[2]);
   rFrac ~ beta(rFrac_prior[1], rFrac_prior[2]);
   rS ~ lognormal(rS_prior[1], rS_prior[2]);
@@ -140,15 +154,36 @@ model {
 }
 
 generated quantities{
-  
+  //posterior predictive PSA: a new measurement at each observation time
   array[n_obs] real PSA_pred = normal_rng(mu, sigma);
+
+  //interpolate S and R between obs
+  array[interpolate_daily ? n_days : 0] vector[2] daily_pops;  
+  array[interpolate_daily ? n_days : 0] real mu_daily;  
+  array[interpolate_daily ? n_days : 0] real PSA_interpolated;  
+  if (interpolate_daily) {
+    array[n_days] vector[2] log_states; 
+    for (i in 1:n_segments) {
+
+      real start_time = i == 1 ? -1e-6 : starting_segment_times[i]; // set start to tiny val before 0 so that ode solve runs, else actual day
+      vector[2] state_at_start = i == 1 ? log(y0) : ode_states[segment_from_idx[i] - 1]; //output times
+      log_states[daily_from_idx[i]:daily_to_idx[i]] = ode_rk45(dpop_dt, state_at_start, start_time, daily_times[daily_from_idx[i]:daily_to_idx[i]],
+                                                               theta, K_fixed_val, treatment_indicator[i]);
+    }
+    for (day in 1:n_days) {
+      daily_pops[day] = exp(log_states[day]) / n0;
+      mu_daily[day] = sum(daily_pops[day]);
+      PSA_interpolated[day] = normal_rng(mu_daily[day], sigma);
+    }
+  }
   real lprior;
   vector[n_obs] log_lik;
   //if flag is on, get log liklihood and prior estimate of making draw
   if (run_diagnostics == 1){
     lprior = lognormal_lpdf(sigma|sigma_prior[1], sigma_prior[2]);
     lprior += beta_lpdf(cost|cost_prior[1], cost_prior[2]);
-    lprior += lognormal_lpdf(u | u_prior[1], u_prior[2]) - lognormal_lccdf(1 | u_prior[1], u_prior[2]);  //truncated at 1
+    lprior += beta_lpdf(turnover | turnover_prior[1], turnover_prior[2]); 
+    lprior += lognormal_lpdf(u | u_prior[1], u_prior[2]);
     lprior += beta_lpdf(n0|n0_prior[1], n0_prior[2]);
     lprior += beta_lpdf(rFrac|rFrac_prior[1], rFrac_prior[2]);
     lprior += lognormal_lpdf(rS | rS_prior[1], rS_prior[2]);

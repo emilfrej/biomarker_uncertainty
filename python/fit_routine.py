@@ -10,16 +10,16 @@ from pathlib import Path
 import arviz as az
 import cmdstanpy
 import numpy as np
+import pandas as pd
 from scipy import stats
 
-from utils.stan_data import to_stan_prior, make_stan_data, u_init, raw_init, rates_init, rstar_init, turnover_init
+from utils.stan_data import to_stan_prior, make_stan_data, turnover_init
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLER_SEED = 1  
-MODELS = {'u': ('model_switchable_u.stan', u_init), 'raw_jac': ('model_switchable_raw_jac.stan', raw_init),
-          'rates': ('model_switchable_rates.stan', rates_init), 'logstate': ('model_switchable_u_logstate.stan', u_init),
-          'rstar': ('model_switchable_u_rstar.stan', rstar_init), 'turnover_lognormal': ('model_switchable_u_turnover_lognormal.stan', turnover_init),
-          'turnover_normal': ('model_switchable_u_turnover_normal.stan', turnover_init)}
+MODELS = {'turnover_lognormal': ('model_switchable_u_turnover_lognormal.stan', turnover_init),
+          'turnover_normal': ('model_switchable_u_turnover_normal.stan', turnover_init),
+          'turnover_normal_drop_psa': ('model_switchable_u_turnover_normal_drop_psa.stan', turnover_init)}  #PSA per cell lowered on treatment
 
 priorDic = {
     "cost":     stats.beta(2, 5),
@@ -29,36 +29,46 @@ priorDic = {
     "rS":       stats.lognorm(s=0.4, scale=0.027),
     "dD":       stats.lognorm(s=0.2, scale=1.5),
     'sigma':    stats.lognorm(s=.7, scale=.3),
+    'turnover': stats.beta(2, 4),  #turnover models only, on top of u's prior (no Jacobian)
 }
 
 
-def sample_prior(stan_model, synth_df, priorDic, init=u_init, seed=1, adapt_delta=0.8, iter_warmup=1000, iter_sampling=1000):
+def sample_prior(stan_model, synth_df, priorDic, init=turnover_init, seed=1, adapt_delta=0.8, iter_warmup=1000, iter_sampling=1000):
     """The model's prior, sampled by the Stan model itself (prior_only = 1)"""
     priors = {f"{k}_prior": to_stan_prior(d) for k, d in priorDic.items()}
-    stan_data = make_stan_data(synth_df, patient_id=synth_df['PatientId'].iloc[0], priors=priors) | {'prior_only': 1}
+    stan_data = make_stan_data(synth_df, patient_id=synth_df['PatientId'].iloc[0], priors=priors, interpolate_daily=False) | {'prior_only': 1}
     rng = np.random.default_rng(seed)
-    prior_fit = stan_model.sample(data=stan_data, chains=4, seed=SAMPLER_SEED, inits=[init(priorDic, rng) for _ in range(4)],
+    prior_fit = stan_model.sample(data=stan_data, chains=4, seed=SAMPLER_SEED, refresh=100, inits=[init(priorDic, rng) for _ in range(4)],
                                   adapt_delta=adapt_delta, iter_warmup=iter_warmup, iter_sampling=iter_sampling, show_progress=False)
     prior = az.from_cmdstanpy(posterior=prior_fit).posterior.to_dataset()
     prior = prior[[v for v in prior.data_vars if prior[v].dims == ('chain', 'draw')]]
     return prior, int(prior_fit.method_variables()['divergent__'].sum())
 
 
-def fit_patient(synth_df, patient_id, stan_model, priorDic, rng, out_dir, adapt_delta=0.8, init=u_init, timeout=None, show_progress=True,
-                iter_warmup=1000, iter_sampling=1000, *, save_warmup, save_latent_dynamics, prior=None):
+def prior_draws(stan_model, priorDic, init=turnover_init, seed=1, iter_sampling=1000):
+    """The Stan model's own prior (sample_prior) as a DataFrame, one row per draw, for generate_u_patients. prior_only
+    ignores the readings, so the first patient in patients.csv only gives the data layout"""
+    prior, _ = sample_prior(stan_model, pd.read_csv(ROOT / 'patients.csv'), priorDic, init=init, seed=seed, iter_sampling=iter_sampling)
+    return prior.to_dataframe().reset_index(drop=True)
+
+
+def fit_patient(synth_df, patient_id, stan_model, priorDic, rng, out_dir, save_warmup, save_latent_dynamics, interpolate_daily, adapt_delta=0.8,
+                init=turnover_init, timeout=None, show_progress=True, iter_warmup=1000, iter_sampling=1000, prior=None):
     """Fit one patient, return the posterior as arviz InferenceData, while saving unconstrained chains (save_latent_dynamics).
-    init(priorDic, rng) gives pathfinder's start in the model's parameters (raw_init, rates_init for the other models in MODELS).
+    init(priorDic, rng) gives pathfinder's start in the model's parameters.
     Groups: posterior (without log_lik), sample_stats, posterior_predictive (PSA: a new reading at each visit), observed_data
     (PSA, the normalised readings) and, if given, prior (sample_prior's Dataset)"""
     priors = {f"{k}_prior": to_stan_prior(d) for k, d in priorDic.items()}
-    stan_data = make_stan_data(synth_df, patient_id=patient_id, priors=priors)
-    pathfinder_fit = stan_model.pathfinder(data=stan_data, seed=SAMPLER_SEED, inits=init(priorDic, rng))
-    post_fit = stan_model.sample(data=stan_data, chains=4, seed=SAMPLER_SEED, inits=pathfinder_fit.create_inits(seed=SAMPLER_SEED, chains=4),
+    stan_data = make_stan_data(synth_df, patient_id=patient_id, priors=priors, interpolate_daily=interpolate_daily)
+    #only the start values are needed, so no daily solves
+    pathfinder_fit = stan_model.pathfinder(data=stan_data | {'interpolate_daily': 0}, seed=SAMPLER_SEED, refresh=100, inits=init(priorDic, rng))
+    post_fit = stan_model.sample(data=stan_data, chains=4, seed=SAMPLER_SEED, refresh=100, inits=pathfinder_fit.create_inits(seed=SAMPLER_SEED, chains=4),
                                  adapt_delta=adapt_delta, show_progress=show_progress, output_dir=out_dir / f'patient_{patient_id}_csv',
                                  iter_warmup=iter_warmup, iter_sampling=iter_sampling, save_warmup=save_warmup,
                                  save_latent_dynamics=save_latent_dynamics, timeout=timeout)
-    idata = az.from_cmdstanpy(posterior=post_fit, posterior_predictive='PSA_pred', observed_data={'PSA': np.array(stan_data['PSA_norm'])},
-                              dims={'PSA_pred': ['obs'], 'PSA': ['obs']}, coords={'obs': np.arange(stan_data['n_obs'])})
+    idata = az.from_cmdstanpy(posterior=post_fit, posterior_predictive=['PSA_pred', 'PSA_interpolated'] if interpolate_daily else 'PSA_pred', observed_data={'PSA': np.array(stan_data['PSA_norm'])},
+                              dims={'PSA_pred': ['obs'], 'PSA': ['obs'], 'daily_pops': ['day', 'population'], 'mu_daily': ['day'], 'PSA_interpolated': ['day']},
+                              coords={'obs': np.arange(stan_data['n_obs']), 'population': ['S', 'R']}) 
     #same name as the observed readings, as ArviZ pairs posterior_predictive and observed_data by name
     idata['posterior_predictive'] = idata.posterior_predictive.to_dataset().rename({'PSA_pred': 'PSA'})
     idata['posterior'] = idata.posterior.to_dataset().drop_vars('log_lik', errors='ignore')  #log_lik is not saved
@@ -68,8 +78,8 @@ def fit_patient(synth_df, patient_id, stan_model, priorDic, rng, out_dir, adapt_
     return idata
 
 
-def fit_all(synth_df, out_dir, stan_model, priorDic, save_warmup, save_latent_dynamics, seed=1, overwrite=True, adapt_delta=0.8, init=u_init, n_workers=1,
-            iter_warmup=1000, iter_sampling=1000, quiet=False, on_fit_done=None):
+def fit_all(synth_df, out_dir, stan_model, priorDic, save_warmup, save_latent_dynamics, interpolate_daily, seed=1, overwrite=True, adapt_delta=0.8,
+            init=turnover_init, n_workers=1, iter_warmup=1000, iter_sampling=1000, quiet=False, on_fit_done=None):
     """Fit every patient in synth_df, save patient_<id>.nc to out_dir and the failed fits to out_dir/errors.txt.
     Also writes a copy of the Stan file and run_info.json (settings, priors, time per fit and in total) to out_dir.
     The prior is sampled once (sample_prior, same settings) and saved in every patient's .nc as its prior group.
@@ -92,6 +102,7 @@ def fit_all(synth_df, out_dir, stan_model, priorDic, save_warmup, save_latent_dy
         'stan_file_newer_than_exe': os.path.getmtime(stan_file) > os.path.getmtime(stan_model.exe_file),
         'adapt_delta': adapt_delta, 'init_seed': seed, 'sampler_seed': SAMPLER_SEED, 'overwrite': overwrite, 'n_workers': n_workers,
         'iter_warmup': iter_warmup, 'iter_sampling': iter_sampling, 'save_warmup': save_warmup, 'save_latent_dynamics': save_latent_dynamics,
+        'interpolate_daily': interpolate_daily,
         'priors': {k: {'scipy': f'{d.dist.name}(args={list(d.args)}, kwds={d.kwds})', 'stan': [float(x) for x in to_stan_prior(d)]}
                    for k, d in priorDic.items()},
         'fits': [], 'total_seconds': 0.0,
@@ -108,7 +119,7 @@ def fit_all(synth_df, out_dir, stan_model, priorDic, save_warmup, save_latent_dy
         try:
             result = fit_patient(synth_df, patient_id, stan_model, priorDic, rng, out_dir, adapt_delta=adapt_delta, init=init,
                                  show_progress=n_workers == 1 and not quiet, iter_warmup=iter_warmup, iter_sampling=iter_sampling,
-                                 save_warmup=save_warmup, save_latent_dynamics=save_latent_dynamics, prior=prior)
+                                 save_warmup=save_warmup, save_latent_dynamics=save_latent_dynamics, interpolate_daily=interpolate_daily, prior=prior)
         except Exception as e:
             result = e
         return result, time.time() - t_fit
