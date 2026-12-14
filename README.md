@@ -8,13 +8,13 @@ Does it converge on actual data? _Patient data is currently excluded because it 
 
 It doesn't directly make predictions about progression. _Progression isn't modeled directly. Joint PSA and TTP models do exists however._
 
-**What is the uncertainty in our predictions**
+**What is the uncertainty in our predictions?**
 \
 How do we adequately propagate uncertainty into predictions. _Residual noise, parameter uncertainties, uncertainty over different mechanisms._
 
 Is our uncertainty calibrated? Are predictions biased? Are they over- or under confident.
 
-**Can we predict what happens to patients**
+**Can we predict what will happen to a patient?**
 
 Ideally we would like to predict what would happen to a patient if something else was done. We don't get counterfactuals, but at least we would like to show that the same mechanistic model generalizes across different patients and treatment types. _What tools do we measure performance with? What kind of leave future out?_
 
