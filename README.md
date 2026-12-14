@@ -14,7 +14,7 @@ How do we adequately propagate uncertainty into predictions. _Residual noise, pa
 
 Is our uncertainty calibrated? Are predictions biased? Are they over- or under confident.
 
-**Can we predict what will happen to a patient?**
+**Can we meaningfully predict patient trajectories?**
 
 Ideally we would like to predict what would happen to a patient if something else was done. We don't get counterfactuals, but at least we would like to show that the same mechanistic model generalizes across different patients and treatment types. _What tools do we measure performance with? What kind of leave future out?_
 
