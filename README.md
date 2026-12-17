@@ -3,6 +3,7 @@ RQ: How early can we predict patient outcomes in adaptive therapy with full unce
 Steps: 
 Show computational stability on synth data for candidate joint models.
  - Single LV
+     - Will require making model updates, such as fitting normalizing value, priors, picking a noise model. 
  - Hierarchical LV
 
 Define predictive questions of interest
