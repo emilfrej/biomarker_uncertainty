@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT.parent / 'mathematical_biomarkers' / 'utils')) 
 from myUtils import LoadPatientData, GetPatientIDs
 
-COLUMNS = ['Time', 'DrugConcentration', 'Observation', 'Cycle', 'PatientId']
+COLUMNS = ['Time', 'DrugConcentration', 'Observation', 'psa_raw', 'Cycle', 'PatientId']
 
 
 def count_cycles(drug):
@@ -31,7 +31,7 @@ def load_bruchovsky(data_dir=ROOT / 'dataTanaka' / 'Bruchovsky_et_al'):
     parts = []
     for patient_id in GetPatientIDs(data_dir):
         d = LoadPatientData(patient_id, data_dir).groupby('Time', as_index=False).last()
-        parts.append(d.rename(columns={'PSA': 'Observation', 'CycleId': 'Cycle'})[COLUMNS])
+        parts.append(d.rename(columns={'PSA': 'Observation', 'PSA_raw': 'psa_raw', 'CycleId': 'Cycle'})[COLUMNS])
     return pd.concat(parts, ignore_index=True).assign(Dataset='bruchovsky')
 
 
@@ -41,7 +41,7 @@ def load_zhang(data_dir=ROOT / 'data'):
     for f in sorted(Path(data_dir).glob('patient*.csv')):
         d = pd.read_csv(f).sort_values('Days')
         parts.append(pd.DataFrame({'Time': d['Days'], 'DrugConcentration': d['Abi'].astype(int), 'Observation': d['PSA'] / d['PSA'].iloc[0],
-                                   'Cycle': count_cycles(d['Abi']), 'PatientId': int(f.stem.removeprefix('patient'))}))
+                                   'psa_raw': d['PSA'], 'Cycle': count_cycles(d['Abi']), 'PatientId': int(f.stem.removeprefix('patient'))}))
     return pd.concat(parts, ignore_index=True).assign(Dataset='zhang')
 
 
@@ -52,7 +52,7 @@ def load_soc(data_dir=ROOT / 'data_soc'):
     parts = []
     for patient_id, p in d.groupby('Id'):
         parts.append(pd.DataFrame({'Time': p['Days'], 'DrugConcentration': p['Abi'].astype(int), 'Observation': p['PSA'] / p['PSA'].iloc[0],
-                                   'Cycle': count_cycles(p['Abi']), 'PatientId': 2000 + int(patient_id)}))
+                                   'psa_raw': p['PSA'], 'Cycle': count_cycles(p['Abi']), 'PatientId': 2000 + int(patient_id)}))
     return pd.concat(parts, ignore_index=True).assign(Dataset='soc')
 
 

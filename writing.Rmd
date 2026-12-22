@@ -4,35 +4,11 @@ output: html_document
 bibliography: references.bib
 ---
 
-#### Research Questions
+#### 
 
-*How early could we have identified how well a Zhang patient was going to respond?*
+## Model comparison
 
-One option is to see how early the biomarkers become prognostic of actual outcomes on the zhang trial. See how much data would have been needed on for the zhang patients for their median AT score or eTTP to be good prognostics of outcomes. To improve predictions, it would make sense to see if hierarchichal fitting improves estimates.
-
-Current bottlenecks: requires hierarchical model, ideally validated on synthetic data. I'm unsure how to deal with parameter correlations, but it might be fine to assume none. Biomarker computations would also need to be working.
-
-*How would the patients have responded if we did things differently and how well could we measure it? For example, an intermittent therapy patient being put on AT or changing an AT50 to AT80.*
-
-Either go with the biomarker approach and take the mathematical derivations. I'd be concerned about the model not being adequate at constructing these. Ideally simulating a patient under continuous therapy and AT50 should yield same results. Given that the simulator is a good enough approximation of the system.
-
-Requires us to trust that the model can construct good enough counterfactuals and we need some way of justifing it. I think minimally we want to see that if you take our best parameter estimates for a patient (full history, potentially hierarchical) and use those to resimulate AT50 from day zero, the simulated trajectories should generally look like real-life trajectories. This should done for the multiple types of treatment that there is data on: AT patients from Zhang, control group on standard care from Zhang, and the intermittent intermittent therapy patients in bruchovsky.
-
-Issues for both right now:
-
-I think assuming normalized Normalized PSA = S+R/N_0 + e, where e\~normal(0, /sigma) is going to be sub-optimal. I have two reasons for thinking so, Sandy and I had a look at simulated trajectories and they look really noisy if assume a sigma corresponding to what is estimated for many of the Zhang patients. I tried with Normalized PSA = S+R/N_0 + e, where e\~lognormal(0, /sigma), and this gives less computational issues, which usually, is a sign of poor match between model and data. The noraml fits look better qualitiatively. I haven't compared them quantitatively though. I think the rigorous way to do this, would be quantiatively compare different assumptions on how tumor burden and PSA relate. I've read a few different approaches but I haven't seen much in terms of quantitative comparisons. An idea could be to test them quantitatively. Ideally, I think one should score model performance on some measure of progression rather than ability to reproduce PSA observations, however, I'm not sure that is feasible. I think it would require a better link between underlying tumor burden and progression rather than simply 1.2 x baseline tumor burden.
-
-Sandy and I discussed this morning that it would be a good exercise to define some questions to frame this project. I have fitted the Zhang data and the Bruchovsky data somewhat successfully too. Looking at the fits, I think answering one of the following questions would make most sense as a frame for a paper. I would appreciate any feedback on what you think would be the most worthwhile the effort, if something seems unreasonable or already answered somewhere else.
-
-i)  *How much does our ability to forecast patient dynamics or outcomes improve when we fit a cohort hierarchically*? This could be scored on mathematical biomarkers, PSA dynamics or progression.
-
-ii) *Which noise model better describes how latent tumor burden relates to measured PSA?* Assuming that normalized PSA is normal noise around tumor burden (the implicit noise model of least squares) seems to me to underestimate the uncertainty in PSA. I've also tried a lognormal model, which looks better on PSA and has fewer computational issues. However, just from eyeballing it, I think lognormal just probably worse at predicting progression and might just be more noisy in general. I have seen a few different noise models used in the literature, but their justifications seem fairly ad hoc to me and I can't find any quantitative comparison of them. So I think comparing some different models would be useful, if the data are powered enough to tell them apart. My current candidates are: normal noise, lognormal noise, normal noise plus a constant normal noise from the measurement method, time-correlated noise (Browning), or an explicit model of how much PSA a given tumor burden produces and how fast it decays (Brady-Nichols).
-
-iii) *How does tumor burden relate to progression?* From simulating data, I think it will be difficult for a PSA model to match progression using a fixed progression threshold. But this is mostly a hunch from playing around with the data. Different approaches could be compared quantitatively, but again I'm not sure the data have enough power to tell them apart. This could be tested however. As an alternative to a fixed progression threshold, one could estimate a probability of transitioning from non-progressed to progressed at each time point based on the tumor-burden. I'm sure other people have thought more about this and more principled models exist.
-
-iv) *How accurate are counterfactuals from the LV system?* I think this is important if we want to ask questions such as "what would have happened if this AT50 patient had received AT80 instead?" or "what would have happened if this AT50 patient had received standard care instead?". Obvously we don't get to measure counterfactuals, so instead I think a minimal justification could be something like showing that taking parameter estimates and re-simulating AT50, standard care and intermittent therapy from day 0 are good enough at reproducing what was observed clinically.
-
-### Model development.
+### Model development
 
 @pasettoIntermittentHormoneTherapy2022a 13 compare different models of prostate cancer dynamics. Model comparison is done by finding the probability assigned to a given posterior producing the data. Each model is then compared against each other model on every patient, where performance is considered the relative probability (i.e., odds) of one model producing the data compared to its competitor model. *How this relates to forecasting and cv?* they find no clear winner among the models, and speculate whether PSA measurements are enough to disentangle the different models. Important for the present project, they find a fit for a three-population competition model based on Lotka-Volterra dynamics, with antigen-dependent, antigen-producing, and antigen-independent cells. It's not found to have high evidence on the Bruchowsky data. this work, however, doesn't predict PSA dynamics. **Models have not been quantitatively tested out of sample.**
 
@@ -193,3 +169,33 @@ Spurios steady state suggesting that patients would never progress
 Negative AT values when
 
 How well does the 1.2 measure correspond to what happened in the zhang trial
+
+## Graveyard:
+
+#### Research Questions
+
+*How early could we have identified how well a Zhang patient was going to respond?*
+
+One option is to see how early the biomarkers become prognostic of actual outcomes on the zhang trial. See how much data would have been needed on for the zhang patients for their median AT score or eTTP to be good prognostics of outcomes. To improve predictions, it would make sense to see if hierarchichal fitting improves estimates.
+
+Current bottlenecks: requires hierarchical model, ideally validated on synthetic data. I'm unsure how to deal with parameter correlations, but it might be fine to assume none. Biomarker computations would also need to be working.
+
+*How would the patients have responded if we did things differently and how well could we measure it? For example, an intermittent therapy patient being put on AT or changing an AT50 to AT80.*
+
+Either go with the biomarker approach and take the mathematical derivations. I'd be concerned about the model not being adequate at constructing these. Ideally simulating a patient under continuous therapy and AT50 should yield same results. Given that the simulator is a good enough approximation of the system.
+
+Requires us to trust that the model can construct good enough counterfactuals and we need some way of justifing it. I think minimally we want to see that if you take our best parameter estimates for a patient (full history, potentially hierarchical) and use those to resimulate AT50 from day zero, the simulated trajectories should generally look like real-life trajectories. This should done for the multiple types of treatment that there is data on: AT patients from Zhang, control group on standard care from Zhang, and the intermittent intermittent therapy patients in bruchovsky.
+
+Issues for both right now:
+
+I think assuming normalized Normalized PSA = S+R/N_0 + e, where e\~normal(0, /sigma) is going to be sub-optimal. I have two reasons for thinking so, Sandy and I had a look at simulated trajectories and they look really noisy if assume a sigma corresponding to what is estimated for many of the Zhang patients. I tried with Normalized PSA = S+R/N_0 + e, where e\~lognormal(0, /sigma), and this gives less computational issues, which usually, is a sign of poor match between model and data. The noraml fits look better qualitiatively. I haven't compared them quantitatively though. I think the rigorous way to do this, would be quantiatively compare different assumptions on how tumor burden and PSA relate. I've read a few different approaches but I haven't seen much in terms of quantitative comparisons. An idea could be to test them quantitatively. Ideally, I think one should score model performance on some measure of progression rather than ability to reproduce PSA observations, however, I'm not sure that is feasible. I think it would require a better link between underlying tumor burden and progression rather than simply 1.2 x baseline tumor burden.
+
+Sandy and I discussed this morning that it would be a good exercise to define some questions to frame this project. I have fitted the Zhang data and the Bruchovsky data somewhat successfully too. Looking at the fits, I think answering one of the following questions would make most sense as a frame for a paper. I would appreciate any feedback on what you think would be the most worthwhile the effort, if something seems unreasonable or already answered somewhere else.
+
+i)  *How much does our ability to forecast patient dynamics or outcomes improve when we fit a cohort hierarchically*? This could be scored on mathematical biomarkers, PSA dynamics or progression.
+
+ii) *Which noise model better describes how latent tumor burden relates to measured PSA?* Assuming that normalized PSA is normal noise around tumor burden (the implicit noise model of least squares) seems to me to underestimate the uncertainty in PSA. I've also tried a lognormal model, which looks better on PSA and has fewer computational issues. However, just from eyeballing it, I think lognormal just probably worse at predicting progression and might just be more noisy in general. I have seen a few different noise models used in the literature, but their justifications seem fairly ad hoc to me and I can't find any quantitative comparison of them. So I think comparing some different models would be useful, if the data are powered enough to tell them apart. My current candidates are: normal noise, lognormal noise, normal noise plus a constant normal noise from the measurement method, time-correlated noise (Browning), or an explicit model of how much PSA a given tumor burden produces and how fast it decays (Brady-Nichols).
+
+iii) *How does tumor burden relate to progression?* From simulating data, I think it will be difficult for a PSA model to match progression using a fixed progression threshold. But this is mostly a hunch from playing around with the data. Different approaches could be compared quantitatively, but again I'm not sure the data have enough power to tell them apart. This could be tested however. As an alternative to a fixed progression threshold, one could estimate a probability of transitioning from non-progressed to progressed at each time point based on the tumor-burden. I'm sure other people have thought more about this and more principled models exist.
+
+iv) *How accurate are counterfactuals from the LV system?* I think this is important if we want to ask questions such as "what would have happened if this AT50 patient had received AT80 instead?" or "what would have happened if this AT50 patient had received standard care instead?". Obvously we don't get to measure counterfactuals, so instead I think a minimal justification could be something like showing that taking parameter estimates and re-simulating AT50, standard care and intermittent therapy from day 0 are good enough at reproducing what was observed clinically.
